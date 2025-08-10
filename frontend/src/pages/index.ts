@@ -1,0 +1,9 @@
+export { default as LoginPage } from './LoginPage';
+export { default as DashboardPage } from './DashboardPage';
+export { default as AnalyticsPage } from './AnalyticsPage';
+export { default as DevicesPage } from './DevicesPage';
+export { default as QueuePage } from './QueuePage';
+export { default as UsersPage } from './UsersPage';
+export { default as SettingsPage } from './SettingsPage';
+export { default as ExchangeSetupPage } from './ExchangeSetupPage';
+export { default as NotFoundPage } from './NotFoundPage';

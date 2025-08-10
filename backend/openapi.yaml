@@ -1,0 +1,2781 @@
+openapi: 3.0.3
+info:
+  title: SMTP Relay API
+  description: |
+    Complete REST API for SMTP Relay system supporting legacy device email forwarding through Exchange Online.
+    
+    Features:
+    - Multi-factor authentication (JWT, OAuth2, WebAuthn, MFA)
+    - Device management and monitoring
+    - Real-time analytics and reporting
+    - Azure/Exchange Online integration
+    - Queue management
+    - System administration
+    - WebSocket real-time updates
+    
+    Authentication Methods:
+    - Cookie-based JWT tokens (primary)
+    - OAuth2 Bearer tokens
+    - API Keys for service-to-service
+    - WebAuthn/FIDO2 for enhanced security
+    
+  version: 2.0.0
+  contact:
+    name: SMTP Relay Support
+    email: support@smtprelay.local
+  license:
+    name: MIT
+    url: https://opensource.org/licenses/MIT
+
+servers:
+  - url: http://localhost:3001/api
+    description: Development server
+  - url: https://smtprelay.company.com/api
+    description: Production server
+
+security:
+  - cookieAuth: []
+  - bearerAuth: []
+  - apiKey: []
+
+paths:
+  # Authentication Endpoints
+  /auth/login:
+    post:
+      tags: [Authentication]
+      summary: User login with optional MFA
+      description: |
+        Authenticate user credentials and return JWT tokens as secure cookies.
+        Supports multi-factor authentication (TOTP, FIDO2).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username:
+                  type: string
+                  minLength: 1
+                  maxLength: 50
+                  pattern: '^[a-zA-Z0-9_-]+$'
+                password:
+                  type: string
+                  minLength: 8
+                  maxLength: 100
+                totpToken:
+                  type: string
+                  pattern: '^[0-9]{6}$'
+                  description: TOTP 6-digit code for MFA
+                fido2Response:
+                  type: object
+                  description: FIDO2/WebAuthn assertion response
+      responses:
+        '200':
+          description: Login successful or MFA required
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/LoginSuccess'
+                  - $ref: '#/components/schemas/MFARequired'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '423':
+          $ref: '#/components/responses/AccountLocked'
+        '429':
+          $ref: '#/components/responses/RateLimit'
+
+  /auth/logout:
+    post:
+      tags: [Authentication]
+      summary: User logout
+      description: Invalidate JWT tokens and clear authentication cookies
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Logout successful
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+
+  /auth/refresh:
+    post:
+      tags: [Authentication]
+      summary: Refresh access token
+      description: Generate new access token using refresh token cookie
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Token refreshed successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /auth/me:
+    get:
+      tags: [Authentication]
+      summary: Get current user information
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Current user information
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserProfile'
+
+  /auth/session:
+    get:
+      tags: [Authentication]
+      summary: Check session validity
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Valid session
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  user:
+                    $ref: '#/components/schemas/UserProfile'
+
+  /auth/csrf-token:
+    get:
+      tags: [Authentication]
+      summary: Get CSRF token
+      description: Retrieve CSRF token for state-changing operations
+      responses:
+        '200':
+          description: CSRF token
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  csrfToken:
+                    type: string
+                    example: "abc123def456..."
+
+  /auth/change-password:
+    post:
+      tags: [Authentication]
+      summary: Change user password
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [currentPassword, newPassword]
+              properties:
+                currentPassword:
+                  type: string
+                  minLength: 8
+                newPassword:
+                  type: string
+                  minLength: 8
+                  maxLength: 100
+      responses:
+        '200':
+          description: Password changed successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  # Multi-Factor Authentication
+  /mfa/status:
+    get:
+      tags: [MFA]
+      summary: Get MFA status for current user
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: MFA status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MFAStatus'
+
+  /mfa/totp/setup:
+    post:
+      tags: [MFA]
+      summary: Setup TOTP authenticator
+      description: Generate QR code and secret for TOTP setup
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: TOTP setup data
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TOTPSetup'
+
+  /mfa/totp/verify:
+    post:
+      tags: [MFA]
+      summary: Verify and enable TOTP
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token:
+                  type: string
+                  pattern: '^[0-9]{6}$'
+      responses:
+        '200':
+          description: TOTP enabled successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+
+  /mfa/totp/disable:
+    post:
+      tags: [MFA]
+      summary: Disable TOTP
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: TOTP disabled successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+
+  /mfa/fido2/register/begin:
+    post:
+      tags: [MFA]
+      summary: Begin FIDO2 device registration
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: FIDO2 registration options
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FIDO2Options'
+
+  /mfa/fido2/register/complete:
+    post:
+      tags: [MFA]
+      summary: Complete FIDO2 device registration
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [credential]
+              properties:
+                credential:
+                  type: object
+                  description: WebAuthn credential response
+                deviceName:
+                  type: string
+                  maxLength: 50
+      responses:
+        '200':
+          description: FIDO2 device registered
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+
+  /mfa/fido2/authenticate/begin:
+    post:
+      tags: [MFA]
+      summary: Begin FIDO2 authentication
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                username:
+                  type: string
+                  description: Username for login flow
+      responses:
+        '200':
+          description: FIDO2 authentication options
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FIDO2Options'
+
+  /mfa/fido2/authenticate/complete:
+    post:
+      tags: [MFA]
+      summary: Complete FIDO2 authentication
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [credential]
+              properties:
+                credential:
+                  type: object
+                  description: WebAuthn assertion response
+      responses:
+        '200':
+          description: FIDO2 authentication successful
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+
+  /mfa/fido2/devices:
+    get:
+      tags: [MFA]
+      summary: List FIDO2 devices
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: List of FIDO2 devices
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/FIDO2Device'
+
+  /mfa/fido2/devices/{id}:
+    put:
+      tags: [MFA]
+      summary: Rename FIDO2 device
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 50
+      responses:
+        '200':
+          description: Device renamed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+    delete:
+      tags: [MFA]
+      summary: Remove FIDO2 device
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Device removed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+
+  /mfa/backup/generate:
+    post:
+      tags: [MFA]
+      summary: Generate backup codes
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: New backup codes generated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    type: object
+                    properties:
+                      codes:
+                        type: array
+                        items:
+                          type: string
+                      warning:
+                        type: string
+
+  /mfa/backup/status:
+    get:
+      tags: [MFA]
+      summary: Get backup codes status
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Backup codes status
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    type: object
+                    properties:
+                      remaining:
+                        type: integer
+                      warning:
+                        type: string
+                        nullable: true
+
+  # Dashboard & Analytics
+  /dashboard/stats:
+    get:
+      tags: [Dashboard]
+      summary: Get dashboard overview statistics
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Dashboard statistics
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DashboardStats'
+
+  /dashboard/stats/timeseries:
+    get:
+      tags: [Dashboard]
+      summary: Get time series data for charts
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: period
+          in: query
+          schema:
+            type: string
+            enum: [1h, 24h, 7d, 30d]
+            default: 24h
+        - name: metric
+          in: query
+          schema:
+            type: string
+            enum: [mails_sent, success_rate, response_time, queue_depth]
+      responses:
+        '200':
+          description: Time series data
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TimeSeriesData'
+
+  /dashboard/health:
+    get:
+      tags: [Dashboard]
+      summary: Get system health status
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: System health status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SystemHealth'
+
+  /dashboard/alerts:
+    get:
+      tags: [Dashboard]
+      summary: Get system alerts
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: unread
+          in: query
+          schema:
+            type: boolean
+            default: false
+      responses:
+        '200':
+          description: System alerts
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    type: object
+                    properties:
+                      alerts:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/SystemAlert'
+                      unread_count:
+                        type: integer
+
+  /dashboard/alerts/{id}/read:
+    put:
+      tags: [Dashboard]
+      summary: Mark alert as read
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Alert marked as read
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+
+  /dashboard/export:
+    get:
+      tags: [Dashboard]
+      summary: Export dashboard data
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: format
+          in: query
+          schema:
+            type: string
+            enum: [json, csv]
+            default: json
+        - name: period
+          in: query
+          schema:
+            type: string
+            enum: [24h, 7d, 30d]
+            default: 24h
+      responses:
+        '200':
+          description: Exported data
+          content:
+            application/json:
+              schema:
+                type: object
+            text/csv:
+              schema:
+                type: string
+
+  # Device Management
+  /devices:
+    get:
+      tags: [Devices]
+      summary: List all devices
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: List of devices
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Device'
+    post:
+      tags: [Devices]
+      summary: Register new device
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeviceCreate'
+      responses:
+        '201':
+          description: Device created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Device'
+
+  /devices/{id}:
+    get:
+      tags: [Devices]
+      summary: Get device by ID
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Device details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Device'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags: [Devices]
+      summary: Update device
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeviceUpdate'
+      responses:
+        '200':
+          description: Device updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Device'
+    delete:
+      tags: [Devices]
+      summary: Delete device
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '204':
+          description: Device deleted
+
+  /devices/{id}/stats:
+    get:
+      tags: [Devices]
+      summary: Get device statistics
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Device statistics
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeviceStats'
+
+  # Queue Management
+  /queue:
+    get:
+      tags: [Queue]
+      summary: Get queue items and statistics
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [pending, processing, completed, failed]
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+      responses:
+        '200':
+          description: Queue data
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QueueData'
+
+  /queue/{id}/retry:
+    post:
+      tags: [Queue]
+      summary: Retry queue item
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Item queued for retry
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  item:
+                    $ref: '#/components/schemas/QueueItem'
+
+  /queue/{id}:
+    delete:
+      tags: [Queue]
+      summary: Delete queue item
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '204':
+          description: Item deleted
+
+  /queue/bulk:
+    post:
+      tags: [Queue]
+      summary: Bulk queue operations
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action, ids]
+              properties:
+                action:
+                  type: string
+                  enum: [retry, delete]
+                ids:
+                  type: array
+                  items:
+                    type: string
+      responses:
+        '200':
+          description: Bulk operation completed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  processed:
+                    type: integer
+
+  /queue/control:
+    post:
+      tags: [Queue]
+      summary: Control queue processing
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action]
+              properties:
+                action:
+                  type: string
+                  enum: [running, paused]
+      responses:
+        '200':
+          description: Queue status changed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  status:
+                    type: string
+
+  /queue/clear:
+    delete:
+      tags: [Queue]
+      summary: Clear entire queue
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Queue cleared
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+
+  /queue/stats:
+    get:
+      tags: [Queue]
+      summary: Get queue statistics
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Queue statistics
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QueueStats'
+
+  # User Management
+  /users:
+    get:
+      tags: [Users]
+      summary: List all users (admin only)
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: List of users
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  users:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/User'
+                  total:
+                    type: integer
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags: [Users]
+      summary: Create new user (admin only)
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserCreate'
+      responses:
+        '201':
+          description: User created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  message:
+                    type: string
+                  user:
+                    $ref: '#/components/schemas/User'
+
+  /users/{userId}:
+    get:
+      tags: [Users]
+      summary: Get user by ID (admin only)
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: User details
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  user:
+                    $ref: '#/components/schemas/User'
+    put:
+      tags: [Users]
+      summary: Update user (admin only)
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserUpdate'
+      responses:
+        '200':
+          description: User updated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  message:
+                    type: string
+                  user:
+                    $ref: '#/components/schemas/User'
+    delete:
+      tags: [Users]
+      summary: Delete user (admin only)
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: User deleted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+
+  /users/{userId}/reset-2fa:
+    post:
+      tags: [Users]
+      summary: Reset user's 2FA (admin only)
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 2FA reset successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+
+  # System Administration
+  /system/info:
+    get:
+      tags: [System]
+      summary: Get system information (admin only)
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: System information
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SystemInfo'
+
+  /system/health:
+    get:
+      tags: [System]
+      summary: Get system health
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: System health status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SystemHealth'
+
+  # Exchange/Azure Configuration
+  /exchange-config/status:
+    get:
+      tags: [Exchange]
+      summary: Get Exchange configuration status
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Exchange configuration status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExchangeStatus'
+
+  /exchange-config/config:
+    get:
+      tags: [Exchange]
+      summary: Get Exchange configuration (admin only)
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Exchange configuration
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExchangeConfig'
+
+  # Analytics
+  /analytics/email-flow:
+    get:
+      tags: [Analytics]
+      summary: Get email flow data for Sankey diagram
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Email flow data
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EmailFlowData'
+
+  /analytics/geo-distribution:
+    get:
+      tags: [Analytics]
+      summary: Get geographic distribution of emails
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Geographic distribution data
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GeoDistributionData'
+
+  /analytics/time-series:
+    get:
+      tags: [Analytics]
+      summary: Get time series metrics
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: range
+          in: query
+          schema:
+            type: string
+            enum: [1h, 24h, 7d, 30d]
+            default: 24h
+        - name: metric
+          in: query
+          schema:
+            type: string
+            enum: [emailVolume, deliveryRate, errorRate, avgProcessingTime, queueDepth]
+      responses:
+        '200':
+          description: Time series data
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TimeSeriesAnalytics'
+
+  /analytics/device-health:
+    get:
+      tags: [Analytics]
+      summary: Get device health monitoring data
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Device health data
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeviceHealthData'
+
+  /analytics/alerts:
+    get:
+      tags: [Analytics]
+      summary: Get real-time alerts and anomalies
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: System alerts
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  alerts:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/SystemAlert'
+                  count:
+                    type: integer
+
+  /analytics/device/{deviceId}/metrics:
+    get:
+      tags: [Analytics]
+      summary: Get performance metrics for specific device
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: deviceId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: range
+          in: query
+          schema:
+            type: string
+            enum: [1h, 24h, 7d]
+            default: 1h
+      responses:
+        '200':
+          description: Device performance metrics
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeviceMetrics'
+
+  /analytics/export:
+    post:
+      tags: [Analytics]
+      summary: Export analytics data (admin only)
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                format:
+                  type: string
+                  enum: [json, csv]
+                  default: json
+                dataTypes:
+                  type: array
+                  items:
+                    type: string
+                    enum: [all, emailFlow, geoDistribution, timeSeries, deviceHealth]
+                  default: [all]
+                range:
+                  type: string
+                  enum: [24h, 7d, 30d]
+                  default: 24h
+      responses:
+        '200':
+          description: Exported analytics data
+          content:
+            application/json:
+              schema:
+                type: object
+            text/csv:
+              schema:
+                type: string
+
+  # IP Whitelist Management
+  /ip-whitelist:
+    get:
+      tags: [Security]
+      summary: Get IP whitelist configuration
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: IP whitelist configuration
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IPWhitelist'
+    put:
+      tags: [Security]
+      summary: Update IP whitelist configuration
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IPWhitelistUpdate'
+      responses:
+        '200':
+          description: IP whitelist updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+
+  # Certificate Management
+  /certificates:
+    get:
+      tags: [Security]
+      summary: Get TLS certificate information
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Certificate information
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CertificateInfo'
+
+  # Session Management
+  /sessions:
+    get:
+      tags: [Sessions]
+      summary: List active sessions
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Active sessions
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  sessions:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/UserSession'
+
+  # Logs
+  /logs:
+    get:
+      tags: [Logs]
+      summary: Get system logs
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: level
+          in: query
+          schema:
+            type: string
+            enum: [error, warn, info, debug]
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 1000
+            default: 100
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+      responses:
+        '200':
+          description: System logs
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LogData'
+
+  # Health Check
+  /health:
+    get:
+      tags: [Health]
+      summary: API health check
+      description: Public health check endpoint (no authentication required)
+      responses:
+        '200':
+          description: API is healthy
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: healthy
+                  timestamp:
+                    type: string
+                    format: date-time
+                  uptime:
+                    type: number
+                    description: Process uptime in seconds
+
+components:
+  securitySchemes:
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: accessToken
+      description: JWT token stored in secure HTTP-only cookie
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+    apiKey:
+      type: apiKey
+      in: header
+      name: X-API-Key
+
+  schemas:
+    # Authentication Schemas
+    LoginSuccess:
+      type: object
+      properties:
+        success:
+          type: boolean
+          example: true
+        user:
+          $ref: '#/components/schemas/UserProfile'
+
+    MFARequired:
+      type: object
+      properties:
+        requiresTwoFactor:
+          type: boolean
+          example: true
+        mfaMethods:
+          type: array
+          items:
+            type: string
+            enum: [totp, fido2]
+        hasFIDO2:
+          type: boolean
+        hasTOTP:
+          type: boolean
+        message:
+          type: string
+          example: "Please provide MFA verification"
+
+    UserProfile:
+      type: object
+      properties:
+        id:
+          type: string
+        username:
+          type: string
+        email:
+          type: string
+          format: email
+        role:
+          type: string
+          enum: [admin, operator, viewer]
+        permissions:
+          type: array
+          items:
+            type: string
+        twoFactorEnabled:
+          type: boolean
+
+    # MFA Schemas
+    MFAStatus:
+      type: object
+      properties:
+        success:
+          type: boolean
+        data:
+          type: object
+          properties:
+            totp:
+              type: object
+              properties:
+                enabled:
+                  type: boolean
+                configured:
+                  type: boolean
+            fido2:
+              type: object
+              properties:
+                enabled:
+                  type: boolean
+                devices:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/FIDO2Device'
+            backup:
+              type: object
+              properties:
+                enabled:
+                  type: boolean
+                remaining:
+                  type: integer
+            enforced:
+              type: boolean
+            lastVerified:
+              type: string
+              format: date-time
+              nullable: true
+
+    TOTPSetup:
+      type: object
+      properties:
+        success:
+          type: boolean
+        data:
+          type: object
+          properties:
+            secret:
+              type: string
+            qrCode:
+              type: string
+              description: Base64-encoded QR code image
+            manualEntryKey:
+              type: string
+            uri:
+              type: string
+            instructions:
+              type: object
+              properties:
+                microsoft:
+                  type: array
+                  items:
+                    type: string
+                google:
+                  type: array
+                  items:
+                    type: string
+
+    FIDO2Options:
+      type: object
+      properties:
+        success:
+          type: boolean
+        data:
+          type: object
+          description: WebAuthn PublicKeyCredentialCreationOptions or RequestOptions
+
+    FIDO2Device:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        lastUsed:
+          type: string
+          format: date-time
+          nullable: true
+
+    # Device Schemas
+    Device:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        ip:
+          type: string
+          format: ipv4
+        type:
+          type: string
+          enum: [printer, scanner, nas, camera, application, other]
+        status:
+          type: string
+          enum: [active, inactive, error]
+        lastSeen:
+          type: string
+          format: date-time
+          nullable: true
+        emailsSent:
+          type: integer
+          minimum: 0
+        auth:
+          type: string
+          enum: [none, basic, ntlm]
+        port:
+          type: integer
+          minimum: 1
+          maximum: 65535
+          default: 25
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    DeviceCreate:
+      type: object
+      required: [name, ip, type]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        ip:
+          type: string
+          format: ipv4
+        type:
+          type: string
+          enum: [printer, scanner, nas, camera, application, other]
+        auth:
+          type: string
+          enum: [none, basic, ntlm]
+          default: none
+        port:
+          type: integer
+          minimum: 1
+          maximum: 65535
+          default: 25
+        description:
+          type: string
+          maxLength: 500
+
+    DeviceUpdate:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        type:
+          type: string
+          enum: [printer, scanner, nas, camera, application, other]
+        auth:
+          type: string
+          enum: [none, basic, ntlm]
+        port:
+          type: integer
+          minimum: 1
+          maximum: 65535
+        description:
+          type: string
+          maxLength: 500
+
+    DeviceStats:
+      type: object
+      properties:
+        deviceId:
+          type: string
+        totalEmails:
+          type: integer
+        successRate:
+          type: number
+          minimum: 0
+          maximum: 100
+        avgResponseTime:
+          type: number
+          minimum: 0
+        lastHour:
+          type: integer
+        lastDay:
+          type: integer
+        lastWeek:
+          type: integer
+
+    # Queue Schemas
+    QueueData:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/QueueItem'
+        stats:
+          $ref: '#/components/schemas/QueueStats'
+        status:
+          type: string
+          enum: [running, paused]
+
+    QueueItem:
+      type: object
+      properties:
+        id:
+          type: string
+        messageId:
+          type: string
+        from:
+          type: string
+          format: email
+        to:
+          type: string
+          format: email
+        subject:
+          type: string
+        size:
+          type: integer
+          minimum: 0
+        status:
+          type: string
+          enum: [pending, processing, completed, failed]
+        attempts:
+          type: integer
+          minimum: 0
+        queuedAt:
+          type: string
+          format: date-time
+        processedAt:
+          type: string
+          format: date-time
+          nullable: true
+        nextRetry:
+          type: string
+          format: date-time
+          nullable: true
+        error:
+          type: string
+          nullable: true
+
+    QueueStats:
+      type: object
+      properties:
+        total:
+          type: integer
+        pending:
+          type: integer
+        processing:
+          type: integer
+        completed:
+          type: integer
+        failed:
+          type: integer
+        lastHour:
+          type: integer
+        lastDay:
+          type: integer
+        avgProcessingTime:
+          type: number
+        successRate:
+          type: number
+          minimum: 0
+          maximum: 100
+
+    # Dashboard Schemas
+    DashboardStats:
+      type: object
+      properties:
+        success:
+          type: boolean
+        data:
+          type: object
+          properties:
+            overview:
+              type: object
+              properties:
+                status:
+                  type: string
+                  enum: [operational, degraded, down]
+                uptime:
+                  type: number
+                timestamp:
+                  type: string
+                  format: date-time
+            mail:
+              type: object
+              properties:
+                sent_today:
+                  type: integer
+                sent_week:
+                  type: integer
+                sent_month:
+                  type: integer
+                success_rate:
+                  type: number
+                  minimum: 0
+                  maximum: 100
+                average_processing_time:
+                  type: number
+            queue:
+              type: object
+              properties:
+                pending:
+                  type: integer
+                processing:
+                  type: integer
+                failed:
+                  type: integer
+                retry_queue:
+                  type: integer
+            connections:
+              type: object
+              properties:
+                active:
+                  type: integer
+                peak_today:
+                  type: integer
+                total_today:
+                  type: integer
+            errors:
+              type: object
+              properties:
+                auth_failures:
+                  type: integer
+                relay_failures:
+                  type: integer
+                error_rate:
+                  type: number
+            performance:
+              type: object
+              properties:
+                cpu_usage:
+                  type: number
+                memory_usage:
+                  type: number
+                disk_usage:
+                  type: number
+
+    TimeSeriesData:
+      type: object
+      properties:
+        success:
+          type: boolean
+        data:
+          type: object
+          properties:
+            period:
+              type: string
+            metric:
+              type: string
+            points:
+              type: array
+              items:
+                type: object
+                properties:
+                  timestamp:
+                    type: string
+                    format: date-time
+                  value:
+                    type: number
+
+    SystemHealth:
+      type: object
+      properties:
+        success:
+          type: boolean
+        data:
+          type: object
+          properties:
+            overall:
+              type: string
+              enum: [healthy, degraded, critical]
+            services:
+              type: object
+              properties:
+                smtp_server:
+                  type: string
+                  enum: [healthy, warning, critical]
+                exchange_connection:
+                  type: string
+                  enum: [healthy, warning, critical]
+                redis_connection:
+                  type: string
+                  enum: [healthy, warning, critical]
+                disk_space:
+                  type: string
+                  enum: [healthy, warning, critical]
+                memory:
+                  type: string
+                  enum: [healthy, warning, critical]
+                cpu:
+                  type: string
+                  enum: [healthy, warning, critical]
+            timestamp:
+              type: string
+              format: date-time
+
+    SystemAlert:
+      type: object
+      properties:
+        id:
+          type: string
+        severity:
+          type: string
+          enum: [info, warning, critical]
+        type:
+          type: string
+        message:
+          type: string
+        device:
+          type: string
+          nullable: true
+        metric:
+          type: string
+          nullable: true
+        value:
+          type: number
+          nullable: true
+        threshold:
+          type: number
+          nullable: true
+        timestamp:
+          type: string
+          format: date-time
+        read:
+          type: boolean
+          default: false
+
+    # User Schemas
+    User:
+      type: object
+      properties:
+        id:
+          type: string
+        username:
+          type: string
+        role:
+          type: string
+          enum: [admin, operator, viewer]
+        permissions:
+          type: array
+          items:
+            type: string
+        twoFactorEnabled:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+        lastLogin:
+          type: string
+          format: date-time
+          nullable: true
+        failedAttempts:
+          type: integer
+        isLocked:
+          type: boolean
+
+    UserCreate:
+      type: object
+      required: [username, password, role]
+      properties:
+        username:
+          type: string
+          minLength: 3
+          maxLength: 50
+          pattern: '^[a-zA-Z0-9_-]+$'
+        password:
+          type: string
+          minLength: 8
+          maxLength: 100
+        role:
+          type: string
+          enum: [admin, operator, viewer]
+        permissions:
+          type: array
+          items:
+            type: string
+
+    UserUpdate:
+      type: object
+      properties:
+        role:
+          type: string
+          enum: [admin, operator, viewer]
+        permissions:
+          type: array
+          items:
+            type: string
+        resetPassword:
+          type: boolean
+        newPassword:
+          type: string
+          minLength: 8
+          maxLength: 100
+        unlockAccount:
+          type: boolean
+
+    # System Schemas
+    SystemInfo:
+      type: object
+      properties:
+        hostname:
+          type: string
+        platform:
+          type: string
+        osVersion:
+          type: string
+        kernel:
+          type: string
+        arch:
+          type: string
+        uptime:
+          type: number
+        nodeVersion:
+          type: string
+        memory:
+          type: object
+          properties:
+            total:
+              type: integer
+            used:
+              type: integer
+            free:
+              type: integer
+        disk:
+          type: object
+          properties:
+            total:
+              type: integer
+            used:
+              type: integer
+            free:
+              type: integer
+        cpu:
+          type: object
+          properties:
+            cores:
+              type: integer
+            model:
+              type: string
+        loadAvg:
+          type: array
+          items:
+            type: number
+        network:
+          type: object
+          properties:
+            ips:
+              type: array
+              items:
+                type: string
+            hostname:
+              type: string
+        app:
+          type: object
+          properties:
+            version:
+              type: string
+            path:
+              type: string
+        pm2:
+          type: object
+          properties:
+            status:
+              type: string
+            uptime:
+              type: string
+            restarts:
+              type: integer
+            memory:
+              type: integer
+            cpu:
+              type: number
+        ports:
+          type: object
+          properties:
+            smtp:
+              type: integer
+            api:
+              type: integer
+            dashboard:
+              type: integer
+        services:
+          type: object
+          properties:
+            smtp:
+              type: string
+              enum: [running, stopped]
+            api:
+              type: string
+              enum: [running, stopped]
+            dashboard:
+              type: string
+              enum: [running, stopped]
+        exchange:
+          type: object
+          properties:
+            configured:
+              type: boolean
+            accounts:
+              type: integer
+        tls:
+          type: object
+          properties:
+            status:
+              type: string
+            valid:
+              type: boolean
+        security:
+          type: object
+          properties:
+            ipWhitelist:
+              type: boolean
+            ipWhitelistCount:
+              type: integer
+            mfa:
+              type: boolean
+        queue:
+          type: object
+          properties:
+            count:
+              type: integer
+        logs:
+          type: object
+          properties:
+            size:
+              type: integer
+
+    # Exchange Schemas
+    ExchangeStatus:
+      type: object
+      properties:
+        hasConfig:
+          type: boolean
+        hasTokens:
+          type: boolean
+        accounts:
+          type: array
+          items:
+            type: object
+        defaultAccount:
+          type: object
+          nullable: true
+        statistics:
+          type: object
+        exchangeConfig:
+          type: object
+          nullable: true
+        authMethod:
+          type: string
+          nullable: true
+        apiMethod:
+          type: string
+          nullable: true
+        isConfigured:
+          type: boolean
+        applications:
+          type: array
+          items:
+            type: object
+        tenantId:
+          type: string
+          nullable: true
+        clientId:
+          type: string
+          nullable: true
+
+    ExchangeConfig:
+      type: object
+      properties:
+        exchange_online:
+          type: object
+          properties:
+            auth:
+              type: object
+              properties:
+                client_id:
+                  type: string
+                tenant_id:
+                  type: string
+                client_secret:
+                  type: string
+                method:
+                  type: string
+            api_method:
+              type: string
+            app_name:
+              type: string
+
+    # Analytics Schemas
+    EmailFlowData:
+      type: object
+      properties:
+        success:
+          type: boolean
+        data:
+          type: object
+          properties:
+            nodes:
+              type: array
+              items:
+                type: object
+                properties:
+                  id:
+                    type: string
+                  name:
+                    type: string
+                  type:
+                    type: string
+                    enum: [device, relay, exchange, destination]
+                  value:
+                    type: number
+            links:
+              type: array
+              items:
+                type: object
+                properties:
+                  source:
+                    type: string
+                  target:
+                    type: string
+                  value:
+                    type: number
+        timestamp:
+          type: string
+          format: date-time
+
+    GeoDistributionData:
+      type: object
+      properties:
+        success:
+          type: boolean
+        data:
+          type: array
+          items:
+            type: object
+            properties:
+              country:
+                type: string
+              city:
+                type: string
+                nullable: true
+              lat:
+                type: number
+                nullable: true
+              lng:
+                type: number
+                nullable: true
+              subnet:
+                type: string
+                nullable: true
+              vlan:
+                type: string
+                nullable: true
+              ip:
+                type: string
+              count:
+                type: integer
+              successRate:
+                type: number
+              avgSize:
+                type: string
+              avgDeliveryTime:
+                type: string
+              topRecipients:
+                type: array
+                items:
+                  type: string
+                nullable: true
+              deviceCount:
+                type: integer
+                nullable: true
+        timestamp:
+          type: string
+          format: date-time
+
+    TimeSeriesAnalytics:
+      type: object
+      properties:
+        success:
+          type: boolean
+        data:
+          type: object
+          properties:
+            emailVolume:
+              type: array
+              items:
+                type: object
+                properties:
+                  timestamp:
+                    type: string
+                    format: date-time
+                  value:
+                    type: integer
+            deliveryRate:
+              type: array
+              items:
+                type: object
+                properties:
+                  timestamp:
+                    type: string
+                    format: date-time
+                  value:
+                    type: number
+            errorRate:
+              type: array
+              items:
+                type: object
+                properties:
+                  timestamp:
+                    type: string
+                    format: date-time
+                  value:
+                    type: number
+            avgProcessingTime:
+              type: array
+              items:
+                type: object
+                properties:
+                  timestamp:
+                    type: string
+                    format: date-time
+                  value:
+                    type: number
+            queueDepth:
+              type: array
+              items:
+                type: object
+                properties:
+                  timestamp:
+                    type: string
+                    format: date-time
+                  value:
+                    type: integer
+        range:
+          type: string
+        timestamp:
+          type: string
+          format: date-time
+
+    DeviceHealthData:
+      type: object
+      properties:
+        success:
+          type: boolean
+        devices:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: string
+              name:
+                type: string
+              type:
+                type: string
+              status:
+                type: string
+                enum: [online, offline, warning, error]
+              ip:
+                type: string
+              port:
+                type: integer
+              lastSeen:
+                type: string
+                format: date-time
+              emailsSent:
+                type: integer
+              responseTime:
+                type: number
+                nullable: true
+              isActive:
+                type: boolean
+              trend:
+                type: string
+                enum: [up, down]
+              lastError:
+                type: string
+                nullable: true
+              metrics:
+                type: object
+                nullable: true
+                properties:
+                  cpu:
+                    type: number
+                  memory:
+                    type: number
+                  queueDepth:
+                    type: integer
+                  successRate:
+                    type: number
+        summary:
+          type: object
+          properties:
+            total:
+              type: integer
+            online:
+              type: integer
+            offline:
+              type: integer
+            warning:
+              type: integer
+            error:
+              type: integer
+            totalEmails:
+              type: integer
+            avgResponseTime:
+              type: number
+        timestamp:
+          type: string
+          format: date-time
+
+    DeviceMetrics:
+      type: object
+      properties:
+        success:
+          type: boolean
+        metrics:
+          type: object
+          properties:
+            deviceId:
+              type: string
+            current:
+              type: object
+              properties:
+                status:
+                  type: string
+                cpu:
+                  type: number
+                memory:
+                  type: number
+                queueDepth:
+                  type: integer
+                successRate:
+                  type: number
+                responseTime:
+                  type: number
+            history:
+              type: array
+              items:
+                type: object
+                properties:
+                  timestamp:
+                    type: string
+                    format: date-time
+                  cpu:
+                    type: number
+                  memory:
+                    type: number
+                  queueDepth:
+                    type: integer
+                  emailsSent:
+                    type: integer
+        range:
+          type: string
+        timestamp:
+          type: string
+          format: date-time
+
+    # Security Schemas
+    IPWhitelist:
+      type: object
+      properties:
+        enabled:
+          type: boolean
+        addresses:
+          type: array
+          items:
+            type: object
+            properties:
+              ip:
+                type: string
+              description:
+                type: string
+              createdAt:
+                type: string
+                format: date-time
+
+    IPWhitelistUpdate:
+      type: object
+      properties:
+        enabled:
+          type: boolean
+        addresses:
+          type: array
+          items:
+            type: object
+            required: [ip]
+            properties:
+              ip:
+                type: string
+              description:
+                type: string
+
+    CertificateInfo:
+      type: object
+      properties:
+        status:
+          type: string
+          enum: ['Not configured', 'Configured']
+        valid:
+          type: boolean
+        expiresAt:
+          type: string
+          format: date-time
+          nullable: true
+        issuer:
+          type: string
+          nullable: true
+        subject:
+          type: string
+          nullable: true
+
+    # Session Schemas
+    UserSession:
+      type: object
+      properties:
+        id:
+          type: string
+        userId:
+          type: string
+        username:
+          type: string
+        ip:
+          type: string
+        userAgent:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        lastActivity:
+          type: string
+          format: date-time
+        expiresAt:
+          type: string
+          format: date-time
+
+    # Log Schemas
+    LogData:
+      type: object
+      properties:
+        logs:
+          type: array
+          items:
+            type: object
+            properties:
+              timestamp:
+                type: string
+                format: date-time
+              level:
+                type: string
+                enum: [error, warn, info, debug]
+              message:
+                type: string
+              meta:
+                type: object
+        pagination:
+          type: object
+          properties:
+            limit:
+              type: integer
+            offset:
+              type: integer
+            total:
+              type: integer
+
+    # Common Response Schemas
+    SuccessResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+          example: true
+        message:
+          type: string
+
+    ErrorResponse:
+      type: object
+      properties:
+        error:
+          type: string
+        code:
+          type: string
+        details:
+          type: array
+          items:
+            type: object
+          nullable: true
+
+    ValidationErrorResponse:
+      type: object
+      properties:
+        error:
+          type: string
+          example: "Validation failed"
+        code:
+          type: string
+          example: "VALIDATION_ERROR"
+        details:
+          type: array
+          items:
+            type: object
+            properties:
+              field:
+                type: string
+              message:
+                type: string
+              value:
+                type: string
+
+  responses:
+    Unauthorized:
+      description: Authentication failed
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error: "Authentication required"
+            code: "UNAUTHORIZED"
+
+    Forbidden:
+      description: Insufficient permissions
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error: "Access denied"
+            code: "FORBIDDEN"
+
+    NotFound:
+      description: Resource not found
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error: "Resource not found"
+            code: "NOT_FOUND"
+
+    ValidationError:
+      description: Request validation failed
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ValidationErrorResponse'
+
+    RateLimit:
+      description: Rate limit exceeded
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error: "Too many requests"
+            code: "RATE_LIMIT_EXCEEDED"
+
+    AccountLocked:
+      description: Account is locked
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error: "Account locked. Try again in 15 minutes."
+            code: "ACCOUNT_LOCKED"
+
+    InternalServerError:
+      description: Internal server error
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error: "Internal server error"
+            code: "INTERNAL_ERROR"
+
+  parameters:
+    LimitParam:
+      name: limit
+      in: query
+      description: Number of items to return
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 50
+
+    OffsetParam:
+      name: offset
+      in: query
+      description: Number of items to skip
+      schema:
+        type: integer
+        minimum: 0
+        default: 0
+
+    PeriodParam:
+      name: period
+      in: query
+      description: Time period for data retrieval
+      schema:
+        type: string
+        enum: [1h, 24h, 7d, 30d]
+        default: 24h
+
+tags:
+  - name: Authentication
+    description: User authentication and session management
+  - name: MFA
+    description: Multi-factor authentication (TOTP, FIDO2, backup codes)
+  - name: Dashboard
+    description: Dashboard statistics and overview data
+  - name: Devices
+    description: Device registration and management
+  - name: Queue
+    description: Email queue management and monitoring
+  - name: Users
+    description: User account management (admin only)
+  - name: System
+    description: System information and health monitoring
+  - name: Exchange
+    description: Exchange Online and Azure configuration
+  - name: Analytics
+    description: Advanced analytics and reporting
+  - name: Security
+    description: Security configuration (IP whitelist, certificates)
+  - name: Sessions
+    description: Active session management
+  - name: Logs
+    description: System logs and audit trails
+  - name: Health
+    description: API health checks
+
+webhooks:
+  deviceStatusChanged:
+    post:
+      requestBody:
+        description: Device status change notification
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                event:
+                  type: string
+                  example: "device:status:changed"
+                deviceId:
+                  type: string
+                oldStatus:
+                  type: string
+                newStatus:
+                  type: string
+                timestamp:
+                  type: string
+                  format: date-time
+      responses:
+        '200':
+          description: Webhook processed successfully
+
+  queueAlert:
+    post:
+      requestBody:
+        description: Queue alert notification
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                event:
+                  type: string
+                  example: "queue:alert"
+                alertType:
+                  type: string
+                  enum: [high_queue_depth, processing_delay, failed_items]
+                threshold:
+                  type: number
+                currentValue:
+                  type: number
+                timestamp:
+                  type: string
+                  format: date-time
+      responses:
+        '200':
+          description: Webhook processed successfully
+
+  systemAlert:
+    post:
+      requestBody:
+        description: System alert notification
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                event:
+                  type: string
+                  example: "system:alert"
+                severity:
+                  type: string
+                  enum: [info, warning, critical]
+                message:
+                  type: string
+                component:
+                  type: string
+                timestamp:
+                  type: string
+                  format: date-time
+      responses:
+        '200':
+          description: Webhook processed successfully
+
+externalDocs:
+  description: SMTP Relay Documentation
+  url: https://docs.smtprelay.local
